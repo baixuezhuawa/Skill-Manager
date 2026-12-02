@@ -24,7 +24,7 @@
 - `src/core/`：SQLite 初始化与 5 张表、聚合 SHA-256 哈希、frontmatter 解析、双向同步与差异扫描引擎。
 - `src/cli/all-skill-cli.ts`：打包为单文件 `dist-cli/all-skill-cli.mjs`，供 Agent 的 `skill-manager-installer` 调用。
 - `electron/`：主进程 IPC、文件监听热刷新（`data/` 目录 200ms 防抖）、窗口尺寸记忆与安全预加载桥。
-- `src/renderer/`：4 视图极简桌面 UI（`技能库`、`原生技能`、`同步差异`、`平台目录`）。
+- `src/renderer/`：3 视图极简桌面 UI（`技能库`、`Agents`、`同步差异`）；`Agents` 合并原生技能与平台目录管理。
 - `resources/skill-manager-installer/`：内置安装器技能模板。
 
 ## 平台背景与约束
@@ -34,6 +34,7 @@
 ## 常用命令
 - 运行测试：`pnpm test`
 - 类型检查：`pnpm typecheck`
+- 桌面交互测试：`pnpm test:desktop`（启动真实 Electron；测试数据隔离在系统临时目录，截图输出至 `.test-temp/e2e/`）
 - 开发启动：`pnpm dev`
 - 同步 CLI 与内置安装器至 `~/.all-skill`：`pnpm sync:cli`
 - 打包桌面端并同步 CLI（Windows 国内镜像加速）：

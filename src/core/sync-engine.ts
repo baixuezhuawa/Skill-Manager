@@ -133,7 +133,9 @@ export class SkillManagerCore {
             if (this.assignments().some(x => x.agent_id === input.id && JSON.parse(input.protected_names_json).includes(x.skill_id)))
                 throw new Error('已分配技能不能设为受保护名称');
         }
-        this.db.prepare(`INSERT INTO agents(id,name,target_dir,native_dirs_json,protected_names_json,sort_order) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,target_dir=excluded.target_dir,native_dirs_json=excluded.native_dirs_json,protected_names_json=excluded.protected_names_json,sort_order=excluded.sort_order`).run(input.id, input.name, input.target_dir, input.native_dirs_json, input.protected_names_json, input.sort_order || 0);
+        if (input.icon !== undefined && typeof input.icon !== 'string')
+            throw new Error('图标必须是字符串');
+        this.db.prepare(`INSERT INTO agents(id,name,icon,target_dir,native_dirs_json,protected_names_json,sort_order) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,icon=excluded.icon,target_dir=excluded.target_dir,native_dirs_json=excluded.native_dirs_json,protected_names_json=excluded.protected_names_json,sort_order=excluded.sort_order`).run(input.id, input.name, input.icon ?? old?.icon ?? '', input.target_dir, input.native_dirs_json, input.protected_names_json, input.sort_order || 0);
     }
     deleteAgent(id: string) {
         for (const a of this.assignments().filter(a => a.agent_id === id))
@@ -223,11 +225,23 @@ export class SkillManagerCore {
         this.db.prepare('DELETE FROM assignments WHERE skill_id=? AND agent_id=?').run(skillId, agentId);
     }
     assignSourceGroup(sourceId: string, agentId: string, enabled: boolean) {
-        const skills = this.skills().filter(s => s.source_id === sourceId);
-        for (const s of skills)
-            this.target(s.id, agentId);
-        for (const s of skills)
-            enabled ? this.assignSkill(s.id, agentId) : this.unassignSkill(s.id, agentId);
+        const assigned = new Set(this.assignments().filter(a => a.agent_id === agentId).map(a => a.skill_id));
+        this.assignSkills(this.skills().filter(s => s.source_id === sourceId && assigned.has(s.id) !== enabled).map(s => s.id), agentId, enabled);
+    }
+    assignSkills(skillIds: string[], agentId: string, enabled: boolean) {
+        const ids = [...new Set(skillIds)];
+        for (const id of ids) {
+            this.skill(id);
+            const target = this.target(id, agentId);
+            if (enabled) {
+                if (!fs.existsSync(path.join(this.master(id), 'SKILL.md')))
+                    throw new Error('主库缺少 SKILL.md：' + id);
+                assertNoLinks(this.master(id));
+            }
+            if (fs.existsSync(target)) assertNoLinks(target);
+        }
+        for (const id of ids)
+            enabled ? this.assignSkill(id, agentId) : this.unassignSkill(id, agentId);
     }
     backup(id: string, suffix = '') {
         const master = this.master(id);

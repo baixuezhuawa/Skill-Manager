@@ -1,52 +1,943 @@
-import React,{useCallback,useEffect,useState} from 'react';
-import {createRoot} from 'react-dom/client';
-import {Library,Layers,RefreshCw,FolderOpen,Plus,Search,ChevronDown,ChevronRight,X,Save,Trash2,Edit3,ArrowDownToLine,Undo2,FileDiff,Check,ExternalLink,LayoutGrid,List,FolderCog,Download} from 'lucide-react';
-import type {LucideIcon} from 'lucide-react';
-import type {Skill,Agent,NativeSkill,Snapshot,SyncDiff} from '../core/types';
-import type {Commands} from '../shared/api';
-import './style.css';
-const api=window.skillManager;
-const nav=[{name:'技能库',icon:Library},{name:'原生技能',icon:Layers},{name:'同步差异',icon:RefreshCw},{name:'平台目录',icon:FolderCog}];
-const tags=(json:string):string[]=>{try{return JSON.parse(json)}catch{return []}};
-const join=(root:string,...parts:string[])=>[root.replace(/[\\/]$/,''),...parts].join('/');
-function Button({icon:Icon,children,onClick,variant='',disabled=false,title}: {icon?:LucideIcon;children:React.ReactNode;onClick?:React.MouseEventHandler;variant?:string;disabled?:boolean;title?:string}){return <button type="button" className={'button '+variant} onClick={onClick} disabled={disabled} title={title}>{Icon&&<Icon size={15}/ >}{children}</button>}
-function Modal({title,children,onClose,wide=false}:{title:string;children:React.ReactNode;onClose:()=>void;wide?:boolean}){useEffect(()=>{const listener=(e:KeyboardEvent)=>{if(e.key==='Escape')onClose()};document.addEventListener('keydown',listener);return()=>document.removeEventListener('keydown',listener)},[onClose]);return <div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget)onClose()}}><section role="dialog" aria-modal="true" aria-label={title} className={'modal '+(wide?'wide':'')}><header><h2>{title}</h2><Button onClick={onClose} icon={X}>关闭</Button></header>{children}</section></div>}
-function Field({label,value,onChange,area=false}:{label:string;value:string;onChange:(v:string)=>void;area?:boolean}){return <label className="field"><span>{label}</span>{area?<textarea value={value} onChange={e=>onChange(e.target.value)}/>:<input value={value} onChange={e=>onChange(e.target.value)}/>}</label>}
-function App(){
- const [view,setView]=useState(0),[data,setData]=useState<Snapshot>({skills:[],sources:[],agents:[],assignments:[],root:''}),[native,setNative]=useState<NativeSkill[]>([]),[diffs,setDiffs]=useState<SyncDiff[]>([]),[search,setSearch]=useState(''),[tag,setTag]=useState(''),[grouped,setGrouped]=useState(true),[collapsed,setCollapsed]=useState<Set<string>>(new Set()),[nativeAgent,setNativeAgent]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[edit,setEdit]=useState<Skill|null>(null),[agentEdit,setAgentEdit]=useState<Agent|null>(null),[nativeEdit,setNativeEdit]=useState<NativeSkill|null>(null),[preview,setPreview]=useState<{title:string;text:string}|null>(null),[diffEdit,setDiffEdit]=useState<SyncDiff|null>(null),[confirm,setConfirm]=useState<{title:string;action:()=>Promise<unknown>}|null>(null);
- const refresh=useCallback(async()=>{try{setData(await api.invoke('snapshot'))}catch(e){setError(String(e))}},[]);
- useEffect(()=>{void refresh();return api.onChanged(()=>void refresh())},[refresh]);
- useEffect(()=>{if(view===1)void api.invoke('native').then(setNative).catch(e=>setError(String(e)));if(view===2)void api.invoke('scan').then(setDiffs).catch(e=>setError(String(e)))},[view,data]);
- async function run<K extends keyof Commands>(action:K,...args:Commands[K]['args']){setBusy(true);try{const result=await api.invoke(action,...args);await refresh();return result}catch(e){setError(String(e));throw e}finally{setBusy(false)}}
- const perform=(action:()=>Promise<unknown>)=>{void action().catch(()=>{})};
- const open=(p:string)=>perform(()=>run('openPath',p));
- const showPreview=(p:string,title:string)=>perform(async()=>setPreview({title,text:await run('preview',p) as string}));
- const assigned=(id:string,aid:string)=>data.assignments.some(a=>a.skill_id===id&&a.agent_id===aid);
- const togglePills=(skills:Skill[],sourceId?:string)=><div className="pills">{data.agents.filter(a=>a.target_dir).map(a=>{const count=skills.filter(s=>assigned(s.id,a.id)).length;const all=count===skills.length;return <button key={a.id} title={a.name} disabled={busy} aria-pressed={all} className={'pill '+(all?'active':count?'partial':'')} onClick={e=>{e.stopPropagation();perform(()=>sourceId?run('assignGroup',sourceId,a.id,!all):run('assign',skills[0].id,a.id,!all))}}>{all&&<Check size={12}/ >}{a.name}</button>})}</div>;
- const skillRow=(s:Skill)=><article key={s.id} className="skill-row" tabIndex={0} onKeyDown={e=>{if(e.target===e.currentTarget&&e.key==='Enter')setEdit(s)}} onClick={()=>setEdit(s)}><div className="skill-copy"><div className="skill-title"><strong>{s.id}</strong></div><div className="tags">{tags(s.tags_json).map(t=><span key={t}>{t}</span>)}</div>{s.summary_zh&&<p>{s.summary_zh}</p>}{s.user_note&&<p className="note">备注：{s.user_note}</p>}</div><div className="row-actions">{togglePills([s])}<Button icon={FolderOpen} onClick={e=>{e.stopPropagation();open(join(data.root,'skills',s.id))}}>打开目录</Button></div></article>;
- const filtered=data.skills.filter(s=>(s.id+' '+s.summary_zh+' '+s.tags_json).toLowerCase().includes(search.toLowerCase())&&(!tag||tags(s.tags_json).includes(tag)));
- const groupIds=new Set(data.skills.map(s=>s.source_id).filter(id=>id&&data.skills.filter(s=>s.source_id===id).length>=2));
- const groups=[...new Set(filtered.map(s=>grouped&&groupIds.has(s.source_id)?s.source_id:'@'+s.id))];
- return <div className="app"><aside><div className="brand"><div className="brand-icon"><Library size={22}/></div><span>Skill-Manager</span></div><nav>{nav.map((item,i)=><button key={item.name} className={view===i?'selected':''} onClick={()=>setView(i)}><item.icon size={18}/>{item.name}{i===0&&<span className="count">{data.skills.length}</span>}</button>)}</nav><button className="root-link" onClick={()=>open(data.root)}><FolderOpen size={16}/>打开主库</button></aside><main><header className="page-header"><h1>{nav[view].name}</h1>{view===0?<Button icon={RefreshCw} onClick={()=>{setView(2)}}>同步扫描</Button>:view===1?null:view===2?<Button icon={RefreshCw} disabled={busy} onClick={()=>perform(async()=>setDiffs(await run('scan') as SyncDiff[]))}>重新扫描</Button>:<Button icon={Plus} variant="primary" onClick={()=>setAgentEdit({id:'',name:'',target_dir:'',native_dirs_json:'[]',protected_names_json:'[]',sort_order:data.agents.length})}>添加平台</Button>}</header>
- {error&&<div role="alert" className="error">{error}<Button icon={X} onClick={()=>setError('')}>关闭</Button></div>}
- {view===0&&<><div className="toolbar"><div className="search"><Search size={17}/><input aria-label="搜索技能" placeholder="搜索" value={search} onChange={e=>setSearch(e.target.value)}/></div><select aria-label="标签筛选" value={tag} onChange={e=>setTag(e.target.value)}><option value="">全部标签</option>{[...new Set(data.skills.flatMap(s=>tags(s.tags_json)))].sort().map(t=><option key={t}>{t}</option>)}</select><div className="segmented"><Button icon={List} variant={grouped?'chosen':''} onClick={()=>setGrouped(true)}>分组</Button><Button icon={LayoutGrid} variant={!grouped?'chosen':''} onClick={()=>setGrouped(false)}>平铺</Button></div></div><div className="skill-list">{groups.map(g=>g.startsWith('@')?skillRow(filtered.find(s=>'@'+s.id===g)!):<section className="source-group" key={g}><header className="group-header"><button className="group-title" onClick={()=>setCollapsed(previous=>{const n=new Set(previous);n.has(g)?n.delete(g):n.add(g);return n})}>{collapsed.has(g)?<ChevronRight size={16}/>:<ChevronDown size={16}/>}<strong>{data.sources.find(s=>s.id===g)?.label||g}</strong><span className="count">{data.skills.filter(s=>s.source_id===g).length}</span></button>{togglePills(data.skills.filter(s=>s.source_id===g),g)}</header>{!collapsed.has(g)&&filtered.filter(s=>s.source_id===g).map(skillRow)}</section>)}</div></>}
- {view===1&&<><div className="filter-pills">{[{id:'',name:'全部'},...data.agents].map(a=><button key={a.id} className={'pill '+(nativeAgent===a.id?'active':'')} onClick={()=>setNativeAgent(a.id)}>{a.name}</button>)}</div><div className="native-list">{native.filter(n=>!nativeAgent||n.agent_id===nativeAgent).map(n=><article className="native-row" key={n.agent_id+n.path}><div className="skill-copy"><div className="skill-title"><strong>{n.skill_name}</strong><span className="agent-label">{data.agents.find(a=>a.id===n.agent_id)?.name}</span></div><div className="tags">{tags(n.tags_json).map(t=><span key={t}>{t}</span>)}</div>{n.description&&<p>{n.description}</p>}{n.note&&<p className="note">备注：{n.note}</p>}</div><div className="row-actions"><Button icon={Edit3} onClick={()=>setNativeEdit(n)}>编辑标签</Button><Button icon={FolderOpen} onClick={()=>open(n.path)}>打开目录</Button></div></article>)}</div></>}
- {view===2&&<div className="diff-list">{(['external_new','modified','missing','scatter'] as const).map((kind,i)=>{const rows=diffs.filter(d=>d.kind===kind);return rows.length>0&&<section className="diff-group" key={kind}><h2>{['外部新技能','副本有修改','副本缺失','散落残留'][i]}<span className="count">{rows.length}</span></h2>{rows.map(d=><article className="diff-row" key={d.path}><div><strong>{d.skill_id}</strong>{d.agent_id&&<span className="agent-label">{data.agents.find(a=>a.id===d.agent_id)?.name}</span>}<div className="path">{d.path}</div></div><div className="row-actions">{kind==='external_new'&&<Button icon={Download} onClick={()=>perform(()=>run('adopt',d.agent_id,d.skill_id))}>收编入库</Button>}{kind==='modified'&&<><Button icon={FileDiff} onClick={()=>setDiffEdit(d)}>查看差异</Button><Button icon={ArrowDownToLine} onClick={()=>setConfirm({title:'拉回主库',action:()=>run('pull',d.skill_id,d.agent_id)})}>拉回主库</Button><Button icon={Undo2} onClick={()=>setConfirm({title:'主库还原',action:()=>run('restore',d.skill_id,d.agent_id)})}>主库还原</Button></>}{kind==='missing'&&<><Button icon={Plus} onClick={()=>perform(()=>run('restore',d.skill_id,d.agent_id))}>补齐副本</Button><Button icon={X} onClick={()=>perform(()=>run('assign',d.skill_id,d.agent_id,false))}>取消分配</Button></>}{kind==='scatter'&&<><Button icon={Download} onClick={()=>perform(()=>run('adoptScatter',d.skill_id))}>收编并清理</Button><Button icon={Trash2} onClick={()=>setConfirm({title:'直接清理',action:()=>run('cleanScatter',d.skill_id)})}>直接清理</Button></>}<Button icon={FolderOpen} onClick={()=>open(d.path)}>打开目录</Button></div></article>)}</section>})}</div>}
- {view===3&&<div className="platform-list">{data.agents.map(a=><article className="platform" key={a.id}><div className="platform-heading"><h2>{a.name}</h2><div className="row-actions">{a.target_dir&&<Button icon={FolderOpen} onClick={()=>open(a.target_dir)}>打开目录</Button>}<Button icon={Edit3} onClick={()=>setAgentEdit(a)}>编辑</Button><Button icon={Trash2} variant="danger" onClick={()=>setConfirm({title:'删除平台 '+a.name,action:()=>run('deleteAgent',a.id)})}>删除</Button></div></div>{a.target_dir&&<div className="directory-line"><span>分配目录</span><code>{a.target_dir}</code></div>}{tags(a.native_dirs_json).map(dir=><div className="directory-line" key={dir}><span>原生目录</span><code>{dir}</code><button className="icon-button" aria-label="打开原生目录" onClick={()=>open(dir)}><FolderOpen size={15}/></button></div>)}{tags(a.protected_names_json).length>0&&<div className="directory-line"><span>保护名称</span><div className="tags">{tags(a.protected_names_json).map(t=><span key={t}>{t}</span>)}</div></div>}</article>)}</div>}
- </main>
- {edit&&<SkillDrawer skill={edit} data={data} onClose={()=>setEdit(null)} onSave={input=>perform(async()=>{await run('updateSkill',edit.id,input);setEdit(null)})} onDelete={()=>setConfirm({title:'删除技能 '+edit.id,action:async()=>{await run('deleteSkill',edit.id);setEdit(null)}})} onPreview={()=>showPreview(join(data.root,'skills',edit.id,'SKILL.md'),edit.id)} onSourceOpen={url=>perform(()=>run('openExternal',url))}/>}
- {agentEdit&&<AgentModal agent={agentEdit} existing={data.agents.some(a=>a.id===agentEdit.id)} onClose={()=>setAgentEdit(null)} onSave={a=>perform(async()=>{await run('saveAgent',a);setAgentEdit(null)})} pick={()=>run('pickFolder') as Promise<string|null>}/>}
- {nativeEdit&&<NativeModal item={nativeEdit} onClose={()=>setNativeEdit(null)} onSave={input=>perform(async()=>{await run('saveNative',nativeEdit.agent_id,nativeEdit.skill_name,input);setNativeEdit(null)})}/>}
- {preview&&<Modal title={preview.title} wide onClose={()=>setPreview(null)}><pre className="preview">{preview.text}</pre></Modal>}
- {diffEdit&&<Modal title={diffEdit.skill_id} wide onClose={()=>setDiffEdit(null)}><div className="diff-files">{diffEdit.files.map(f=><section key={f.path}><h3><span className={'file-kind '+f.kind}>{({added:'新增',removed:'删除',changed:'修改'})[f.kind]}</span>{f.path}</h3>{f.text&&<pre>{f.text.split('\n').map((l,i)=><div key={i} className={l.startsWith('+')?'line-add':l.startsWith('-')?'line-remove':''}>{l}</div>)}</pre>}</section>)}</div></Modal>}
- {confirm&&<Modal title={confirm.title} onClose={()=>setConfirm(null)}><footer><Button onClick={()=>setConfirm(null)}>取消</Button><Button icon={Check} variant="primary" disabled={busy} onClick={()=>perform(async()=>{await confirm.action();setConfirm(null)})}>确认</Button></footer></Modal>}
- </div>;
+import React, { useCallback, useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Library,
+  Bot,
+  RefreshCw,
+  FolderOpen,
+  Plus,
+  ChevronDown,
+  ChevronRight,
+  X,
+  Check,
+  Layers,
+  LayoutList,
+  Download,
+  ArrowDownToLine,
+  Undo2,
+  FileDiff,
+  Trash2,
+} from "lucide-react";
+import type {
+  Agent,
+  Skill,
+  NativeSkill,
+  Snapshot,
+  SyncDiff,
+} from "../core/types";
+import type { Commands } from "../shared/api";
+import {
+  AgentIcon,
+  Button,
+  ErrorNotice,
+  Modal,
+  SearchBox,
+  join,
+  tags,
+  matchesSkill,
+} from "./ui";
+import { SkillDetail, type SkillDraft } from "./detail";
+import { AgentsView, AgentModal, AssignModal, NativeModal } from "./agents";
+import "./style.css";
+
+const api = window.skillManager;
+const navigation = [
+  { name: "技能库", icon: Library },
+  { name: "Agents", icon: Bot },
+  { name: "同步差异", icon: RefreshCw },
+];
+const reads = new Set([
+  "snapshot",
+  "scan",
+  "native",
+  "preview",
+  "pickFolder",
+  "openPath",
+  "openExternal",
+]);
+function App() {
+  const [view, setView] = useState(0);
+  const [data, setData] = useState<Snapshot>({
+    skills: [],
+    sources: [],
+    agents: [],
+    assignments: [],
+    root: "",
+  });
+  const [native, setNative] = useState<NativeSkill[]>([]),
+    [diffs, setDiffs] = useState<SyncDiff[]>([]);
+  const [search, setSearch] = useState(""),
+    [tag, setTag] = useState(""),
+    [grouped, setGrouped] = useState(true);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [selected, setSelected] = useState(""),
+    [drafts, setDrafts] = useState<Record<string, SkillDraft>>({});
+  const [selectedAgent, setSelectedAgent] = useState(""),
+    [agentEdit, setAgentEdit] = useState<Agent | null>(null);
+  const [assignAgent, setAssignAgent] = useState<Agent | null>(null),
+    [nativeEdit, setNativeEdit] = useState<NativeSkill | null>(null);
+  const [batch, setBatch] = useState<{
+    sourceId: string;
+    label: string;
+  } | null>(null);
+  const [preview, setPreview] = useState<{
+      title: string;
+      text: string;
+    } | null>(null),
+    [diffEdit, setDiffEdit] = useState<SyncDiff | null>(null);
+  const [confirm, setConfirm] = useState<{
+    title: string;
+    action: () => Promise<unknown>;
+  } | null>(null);
+  const [error, setError] = useState(""),
+    [busy, setBusy] = useState(false);
+  const [narrow, setNarrow] = useState(
+    () => window.matchMedia("(max-width: 1349px)").matches,
+  );
+  const refresh = useCallback(async () => {
+    setData(await api.invoke("snapshot"));
+  }, []);
+  useEffect(() => {
+    void refresh().catch((e) => setError(String(e)));
+    return api.onChanged(() => {
+      void refresh().catch((e) => setError(String(e)));
+    });
+  }, [refresh]);
+  useEffect(() => {
+    let active = true;
+    if (view === 1)
+      void api
+        .invoke("native")
+        .then((rows) => {
+          if (active) setNative(rows);
+        })
+        .catch((e) => {
+          if (active) setError(String(e));
+        });
+    if (view === 2)
+      void api
+        .invoke("scan")
+        .then((rows) => {
+          if (active) setDiffs(rows);
+        })
+        .catch((e) => {
+          if (active) setError(String(e));
+        });
+    return () => {
+      active = false;
+    };
+  }, [view, data]);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 1349px)");
+    const change = () => setNarrow(media.matches);
+    media.addEventListener("change", change);
+    change();
+    return () => media.removeEventListener("change", change);
+  }, []);
+  async function run<K extends keyof Commands>(
+    action: K,
+    ...args: Commands[K]["args"]
+  ): Promise<Commands[K]["result"]> {
+    setBusy(true);
+    setError("");
+    try {
+      return await api.invoke(action, ...args);
+    } catch (e) {
+      setError(String(e));
+      throw e;
+    } finally {
+      if (!reads.has(action)) await refresh().catch((e) => setError(String(e)));
+      setBusy(false);
+    }
+  }
+  // run records the failure; event handlers retain their current UI on rejection.
+  const perform = (action: () => Promise<unknown>) => {
+    void action().catch(() => {});
+  };
+  const open = (path: string) => perform(() => run("openPath", path));
+  const showPreview = (path: string, title: string) =>
+    perform(async () =>
+      setPreview({ title, text: await run("preview", path) }),
+    );
+  const assigned = (skillId: string, agentId: string) =>
+    data.assignments.some(
+      (a) => a.skill_id === skillId && a.agent_id === agentId,
+    );
+  const selectSkill = (skill: Skill) => setSelected(skill.id);
+  const selectedSkill = data.skills.find((s) => s.id === selected);
+  const clearDraft = (id: string) =>
+    setDrafts((previous) => {
+      const next = { ...previous };
+      delete next[id];
+      return next;
+    });
+  const changeView = (next: number) => {
+    setView(next);
+    setSelected("");
+  };
+  const addAgent = () =>
+    setAgentEdit({
+      id: "",
+      name: "",
+      icon: "",
+      target_dir: "",
+      native_dirs_json: "[]",
+      protected_names_json: "[]",
+      sort_order: data.agents.length,
+    });
+  const filtered = data.skills.filter((s) => {
+    const source = data.sources.find((source) => source.id === s.source_id);
+    return (
+      (matchesSkill(s, search) ||
+        [s.source_id, s.source_url, source?.label, source?.url]
+          .join(" ")
+          .toLowerCase()
+          .includes(search.trim().toLowerCase())) &&
+      (!tag || tags(s.tags_json).includes(tag))
+    );
+  });
+  const groupIds = new Set(
+    data.skills
+      .map((s) => s.source_id)
+      .filter(
+        (id) => id && data.skills.filter((s) => s.source_id === id).length >= 2,
+      ),
+  );
+  const groups = [
+    ...new Set(
+      filtered.map((s) =>
+        grouped && groupIds.has(s.source_id) ? s.source_id : "@" + s.id,
+      ),
+    ),
+  ];
+  const modalOpen = !!(
+    agentEdit ||
+    assignAgent ||
+    nativeEdit ||
+    batch ||
+    preview ||
+    diffEdit ||
+    confirm
+  );
+  const detailModal = !!selectedSkill && narrow && !modalOpen;
+  function matrixRow(skill: Skill) {
+    return (
+      <tr
+        key={skill.id}
+        className={selected === skill.id ? "selected-row" : ""}
+      >
+        <th scope="row">
+          <button
+            className="matrix-skill"
+            aria-pressed={selected === skill.id}
+            onClick={() => selectSkill(skill)}
+          >
+            <strong>{skill.id}</strong>
+            {skill.title_zh && skill.title_zh !== skill.id && (
+              <span>{skill.title_zh}</span>
+            )}
+            <span className="matrix-tags">
+              {tags(skill.tags_json).join(" · ")}
+            </span>
+          </button>
+        </th>
+        {data.agents.map((agent) => {
+          const checked = assigned(skill.id, agent.id),
+            protectedName = tags(agent.protected_names_json).includes(skill.id);
+          const reason = !agent.target_dir
+            ? "未设置分配目录"
+            : protectedName
+              ? "受保护"
+              : "";
+          return (
+            <td key={agent.id}>
+              <button
+                role="checkbox"
+                aria-checked={checked}
+                aria-label={`${skill.id} · ${agent.name} · ${checked ? "已分配" : "未分配"}${reason ? " · " + reason : ""}`}
+                title={reason || (checked ? "撤回" : "分配")}
+                disabled={busy || !!reason}
+                className={"assignment-cell " + (checked ? "assigned" : "")}
+                onClick={() =>
+                  perform(() => run("assign", skill.id, agent.id, !checked))
+                }
+              >
+                <span className="checkmark">
+                  {checked && <Check size={16} />}
+                </span>
+              </button>
+            </td>
+          );
+        })}
+      </tr>
+    );
+  }
+  return (
+    <div className="app">
+      <div className="workspace" inert={modalOpen || detailModal}>
+        <aside className="navigation">
+          <div className="brand">
+            <Library size={24} />
+            <span>Skill-Manager</span>
+          </div>
+          <nav aria-label="主导航">
+            {navigation.map((item, i) => (
+              <button
+                key={item.name}
+                className={view === i ? "selected" : ""}
+                aria-current={view === i ? "page" : undefined}
+                onClick={() => changeView(i)}
+              >
+                <item.icon size={18} />
+                <span>{item.name}</span>
+                {i === 0 && <span className="count">{data.skills.length}</span>}
+              </button>
+            ))}
+          </nav>
+          <button
+            className="root-link"
+            disabled={!data.root}
+            onClick={() => open(data.root)}
+          >
+            <FolderOpen size={16} />
+            打开主库
+          </button>
+        </aside>
+        <main aria-label={navigation[view].name}>
+          {view === 0 && (
+            <div className="toolbar library-toolbar">
+              <SearchBox value={search} onChange={setSearch} />
+              <select
+                aria-label="标签筛选"
+                value={tag}
+                onChange={(e) => setTag(e.target.value)}
+              >
+                <option value="">全部标签</option>
+                {[...new Set(data.skills.flatMap((s) => tags(s.tags_json)))]
+                  .sort()
+                  .map((t) => (
+                    <option key={t}>{t}</option>
+                  ))}
+              </select>
+              <div className="segmented" aria-label="显示方式">
+                <Button
+                  icon={Layers}
+                  aria-pressed={grouped}
+                  variant={grouped ? "chosen" : ""}
+                  onClick={() => setGrouped(true)}
+                >
+                  分组
+                </Button>
+                <Button
+                  icon={LayoutList}
+                  aria-pressed={!grouped}
+                  variant={!grouped ? "chosen" : ""}
+                  onClick={() => setGrouped(false)}
+                >
+                  平铺
+                </Button>
+              </div>
+              <Button
+                icon={RefreshCw}
+                variant="scan"
+                disabled={busy}
+                onClick={() => changeView(2)}
+              >
+                同步扫描
+              </Button>
+            </div>
+          )}
+          {view === 2 && (
+            <div className="toolbar sync-toolbar">
+              <Button
+                icon={RefreshCw}
+                disabled={busy}
+                onClick={() => perform(async () => setDiffs(await run("scan")))}
+              >
+                重新扫描
+              </Button>
+            </div>
+          )}
+          {view === 0 && (
+            <div className="library-layout">
+              <div
+                className="matrix-scroll"
+                tabIndex={0}
+                role="region"
+                aria-label="技能分配矩阵"
+              >
+                <table
+                  className="matrix"
+                  style={{ width: 304 + data.agents.length * 88 }}
+                >
+                  <caption className="sr-only">技能分配矩阵</caption>
+                  <colgroup>
+                    <col style={{ width: 304 }} />
+                    {data.agents.map((a) => (
+                      <col key={a.id} style={{ width: 88 }} />
+                    ))}
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th scope="col">
+                        Skill <span className="count">{filtered.length}</span>
+                      </th>
+                      {data.agents.map((a) => (
+                        <th scope="col" key={a.id}>
+                          <button
+                            className="agent-colhead"
+                            aria-label={a.name}
+                            title={a.name}
+                          >
+                            <AgentIcon agent={a} />
+                            <span className="column-tooltip" role="tooltip">
+                              {a.name}
+                            </span>
+                          </button>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {groups.map((group) => {
+                      if (group.startsWith("@"))
+                        return matrixRow(
+                          filtered.find((s) => "@" + s.id === group)!,
+                        );
+                      const all = data.skills.filter(
+                          (s) => s.source_id === group,
+                        ),
+                        visible = filtered.filter((s) => s.source_id === group),
+                        label =
+                          data.sources.find((s) => s.id === group)?.label ||
+                          group;
+                      return (
+                        <React.Fragment key={group}>
+                          <tr className="group-row">
+                            <th scope="row">
+                              <div className="group-name">
+                                <button
+                                  aria-expanded={expanded.has(group)}
+                                  aria-label={"来源分组 " + label}
+                                  onClick={() =>
+                                    setExpanded((previous) => {
+                                      const next = new Set(previous);
+                                      next.has(group)
+                                        ? next.delete(group)
+                                        : next.add(group);
+                                      return next;
+                                    })
+                                  }
+                                >
+                                  {expanded.has(group) ? (
+                                    <ChevronDown size={16} />
+                                  ) : (
+                                    <ChevronRight size={16} />
+                                  )}
+                                  <span>{label}</span>
+                                  <span className="count">{all.length}</span>
+                                </button>
+                                <Button
+                                  icon={Plus}
+                                  aria-label={"批量分配 " + label}
+                                  onClick={() =>
+                                    setBatch({ sourceId: group, label })
+                                  }
+                                >
+                                  批量分配
+                                </Button>
+                              </div>
+                            </th>
+                            {data.agents.map((a) => (
+                              <td key={a.id}>
+                                <span
+                                  className="group-count"
+                                  aria-label={`${label} · ${a.name} · 已分配 ${all.filter((s) => assigned(s.id, a.id)).length} / ${all.length}`}
+                                >
+                                  {
+                                    all.filter((s) => assigned(s.id, a.id))
+                                      .length
+                                  }
+                                  /{all.length}
+                                </span>
+                              </td>
+                            ))}
+                          </tr>
+                          {expanded.has(group) && visible.map(matrixRow)}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                {filtered.length === 0 && (
+                  <div className="empty-state">
+                    {search || tag ? "无匹配技能" : "暂无技能"}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          {view === 1 && (
+            <AgentsView
+              data={data}
+              native={native}
+              selected={selectedAgent}
+              busy={busy}
+              onSelect={setSelectedAgent}
+              onAdd={addAgent}
+              onImport={setAgentEdit}
+              onEdit={setAgentEdit}
+              onAssign={setAssignAgent}
+              onUnassign={(s, a) =>
+                perform(() => run("assign", s.id, a.id, false))
+              }
+              onDetail={selectSkill}
+              onNative={setNativeEdit}
+              onPreview={(n) =>
+                showPreview(join(n.path, "SKILL.md"), n.skill_name)
+              }
+              onOpen={open}
+              onError={setError}
+            />
+          )}
+          {view === 2 && (
+            <div className="diff-scroll">
+              {(
+                ["external_new", "modified", "missing", "scatter"] as const
+              ).map((kind, i) => {
+                const rows = diffs.filter((d) => d.kind === kind);
+                return (
+                  rows.length > 0 && (
+                    <section className="diff-group" key={kind}>
+                      <h2>
+                        {
+                          ["外部新技能", "副本有修改", "副本缺失", "散落残留"][
+                            i
+                          ]
+                        }
+                        <span className="count">{rows.length}</span>
+                      </h2>
+                      {rows.map((d) => (
+                        <article className="diff-row" key={d.path}>
+                          <div>
+                            <strong>{d.skill_id}</strong>
+                            {d.agent_id && (
+                              <span className="status-label">
+                                {
+                                  data.agents.find((a) => a.id === d.agent_id)
+                                    ?.name
+                                }
+                              </span>
+                            )}
+                            <div className="path">{d.path}</div>
+                          </div>
+                          <div className="row-actions">
+                            {kind === "external_new" && (
+                              <Button
+                                icon={Download}
+                                disabled={busy}
+                                onClick={() =>
+                                  perform(() =>
+                                    run("adopt", d.agent_id, d.skill_id),
+                                  )
+                                }
+                              >
+                                收编入库
+                              </Button>
+                            )}
+                            {kind === "modified" && (
+                              <>
+                                <Button
+                                  icon={FileDiff}
+                                  onClick={() => setDiffEdit(d)}
+                                >
+                                  查看差异
+                                </Button>
+                                <Button
+                                  icon={ArrowDownToLine}
+                                  disabled={busy}
+                                  onClick={() =>
+                                    setConfirm({
+                                      title: "拉回主库 · " + d.skill_id,
+                                      action: () =>
+                                        run("pull", d.skill_id, d.agent_id),
+                                    })
+                                  }
+                                >
+                                  拉回主库
+                                </Button>
+                                <Button
+                                  icon={Undo2}
+                                  disabled={busy}
+                                  onClick={() =>
+                                    setConfirm({
+                                      title: "主库还原 · " + d.skill_id,
+                                      action: () =>
+                                        run("restore", d.skill_id, d.agent_id),
+                                    })
+                                  }
+                                >
+                                  主库还原
+                                </Button>
+                              </>
+                            )}
+                            {kind === "missing" && (
+                              <>
+                                <Button
+                                  icon={Plus}
+                                  disabled={busy}
+                                  onClick={() =>
+                                    perform(() =>
+                                      run("restore", d.skill_id, d.agent_id),
+                                    )
+                                  }
+                                >
+                                  补齐副本
+                                </Button>
+                                <Button
+                                  icon={X}
+                                  disabled={busy}
+                                  onClick={() =>
+                                    perform(() =>
+                                      run(
+                                        "assign",
+                                        d.skill_id,
+                                        d.agent_id,
+                                        false,
+                                      ),
+                                    )
+                                  }
+                                >
+                                  取消分配
+                                </Button>
+                              </>
+                            )}
+                            {kind === "scatter" && (
+                              <>
+                                <Button
+                                  icon={Download}
+                                  disabled={busy}
+                                  onClick={() =>
+                                    perform(() =>
+                                      run("adoptScatter", d.skill_id),
+                                    )
+                                  }
+                                >
+                                  收编并清理
+                                </Button>
+                                <Button
+                                  icon={Trash2}
+                                  disabled={busy}
+                                  onClick={() =>
+                                    setConfirm({
+                                      title: "直接清理 · " + d.skill_id,
+                                      action: () =>
+                                        run("cleanScatter", d.skill_id),
+                                    })
+                                  }
+                                >
+                                  直接清理
+                                </Button>
+                              </>
+                            )}
+                            <Button
+                              icon={FolderOpen}
+                              onClick={() => open(d.path)}
+                            >
+                              打开目录
+                            </Button>
+                          </div>
+                        </article>
+                      ))}
+                    </section>
+                  )
+                );
+              })}
+              {!diffs.length && <div className="empty-state">无同步差异</div>}
+            </div>
+          )}
+        </main>
+      </div>
+      {selectedSkill && (
+        <div
+          className={"detail-container " + (!narrow ? "docked" : "")}
+          inert={modalOpen}
+        >
+          <SkillDetail
+            key={selectedSkill.id}
+            skill={selectedSkill}
+            data={data}
+            draft={drafts[selectedSkill.id]}
+            narrow={narrow}
+            busy={busy}
+            onDraft={(draft) =>
+              setDrafts((previous) => ({
+                ...previous,
+                [selectedSkill.id]: draft,
+              }))
+            }
+            onCancel={() => clearDraft(selectedSkill.id)}
+            onSave={(input) =>
+              perform(async () => {
+                await run("updateSkill", selectedSkill.id, input);
+                clearDraft(selectedSkill.id);
+              })
+            }
+            onTags={(value) =>
+              perform(() =>
+                run("updateSkill", selectedSkill.id, { tags: value }),
+              )
+            }
+            onClose={() => setSelected("")}
+            onDelete={() =>
+              setConfirm({
+                title: "删除技能 · " + selectedSkill.id,
+                action: async () => {
+                  await run("deleteSkill", selectedSkill.id);
+                  clearDraft(selectedSkill.id);
+                  setSelected("");
+                },
+              })
+            }
+            onPreview={() =>
+              showPreview(
+                join(data.root, "skills", selectedSkill.id, "SKILL.md"),
+                selectedSkill.id,
+              )
+            }
+            onOpen={() => open(join(data.root, "skills", selectedSkill.id))}
+            onSource={(url) => perform(() => run("openExternal", url))}
+          />
+        </div>
+      )}
+      {agentEdit && (
+        <AgentModal
+          agent={agentEdit}
+          existing={data.agents.some((a) => a.id === agentEdit.id)}
+          busy={busy}
+          onClose={() => setAgentEdit(null)}
+          onSave={(a) =>
+            perform(async () => {
+              await run("saveAgent", a);
+              setAgentEdit(null);
+              setSelectedAgent(a.id);
+            })
+          }
+          onDelete={() =>
+            setConfirm({
+              title: "删除 Agent · " + agentEdit.name,
+              action: async () => {
+                await run("deleteAgent", agentEdit.id);
+                setAgentEdit(null);
+              },
+            })
+          }
+          pick={() => run("pickFolder")}
+          onOpen={open}
+        />
+      )}
+      {assignAgent && (
+        <AssignModal
+          agent={assignAgent}
+          data={data}
+          busy={busy}
+          onClose={() => setAssignAgent(null)}
+          onAssign={(ids) =>
+            perform(async () => {
+              await run("assignMany", ids, assignAgent.id, true);
+              setAssignAgent(null);
+            })
+          }
+        />
+      )}
+      {nativeEdit && (
+        <NativeModal
+          item={nativeEdit}
+          busy={busy}
+          onClose={() => setNativeEdit(null)}
+          onSave={(input) =>
+            perform(async () => {
+              await run(
+                "saveNative",
+                nativeEdit.agent_id,
+                nativeEdit.skill_name,
+                input,
+              );
+              setNativeEdit(null);
+            })
+          }
+        />
+      )}
+      {batch && (
+        <BatchModal
+          sourceId={batch.sourceId}
+          label={batch.label}
+          data={data}
+          busy={busy}
+          onClose={() => setBatch(null)}
+          onApply={(agentId, enabled) =>
+            perform(async () => {
+              await run("assignGroup", batch.sourceId, agentId, enabled);
+              setBatch(null);
+            })
+          }
+        />
+      )}
+      {preview && (
+        <Modal title={preview.title} wide onClose={() => setPreview(null)}>
+          <pre className="preview">{preview.text}</pre>
+        </Modal>
+      )}
+      {diffEdit && (
+        <Modal title={diffEdit.skill_id} wide onClose={() => setDiffEdit(null)}>
+          <div className="diff-files">
+            {diffEdit.files.map((f) => (
+              <section key={f.path}>
+                <h3>
+                  <span className={"file-kind " + f.kind}>
+                    {
+                      { added: "新增", removed: "删除", changed: "修改" }[
+                        f.kind
+                      ]
+                    }
+                  </span>
+                  {f.path}
+                </h3>
+                {f.text && (
+                  <pre>
+                    {f.text.split("\n").map((line, i) => (
+                      <div
+                        key={i}
+                        className={
+                          line.startsWith("+")
+                            ? "line-add"
+                            : line.startsWith("-")
+                              ? "line-remove"
+                              : ""
+                        }
+                      >
+                        {line}
+                      </div>
+                    ))}
+                  </pre>
+                )}
+              </section>
+            ))}
+          </div>
+        </Modal>
+      )}
+      {confirm && (
+        <Modal title={confirm.title} onClose={() => setConfirm(null)}>
+          <footer>
+            <Button onClick={() => setConfirm(null)}>取消</Button>
+            <Button
+              icon={Check}
+              variant="primary"
+              disabled={busy}
+              onClick={() =>
+                perform(async () => {
+                  await confirm.action();
+                  setConfirm(null);
+                })
+              }
+            >
+              确认
+            </Button>
+          </footer>
+        </Modal>
+      )}
+      <ErrorNotice message={error} onClose={() => setError("")} />
+    </div>
+  );
 }
-function SkillDrawer({skill,data,onClose,onSave,onDelete,onPreview,onSourceOpen}:{skill:Skill;data:Snapshot;onClose:()=>void;onSave:(s:Record<string,string|string[]>)=>void;onDelete:()=>void;onPreview:()=>void;onSourceOpen:(url:string)=>void}){
- const [s,setS]=useState({...skill,source_label:data.sources.find(x=>x.id===skill.source_id)?.label??'',tagText:tags(skill.tags_json).join(', ')});
- const field=(key:keyof typeof s,label:string,area=false)=><Field label={label} value={String(s[key])} area={area} onChange={v=>setS({...s,[key]:v})}/>;
- return <div className="drawer-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)onClose()}}><section className="drawer" role="dialog" aria-modal="true" aria-label={skill.id}><header><h2>{skill.id}</h2><Button icon={X} onClick={onClose}>关闭</Button></header><div className="drawer-content">{field('summary_zh','中文简介',true)}<label className="field"><span>来源 ID</span><input list="sources" value={s.source_id} onChange={e=>{const src=data.sources.find(x=>x.id===e.target.value);setS({...s,source_id:e.target.value,source_label:src?.label??s.source_label,source_url:src?.url??s.source_url})}}/><datalist id="sources">{data.sources.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}</datalist></label>{field('source_label','来源名称')}{field('source_url','来源链接')}{s.source_url&&<Button icon={ExternalLink} onClick={()=>onSourceOpen(s.source_url)}>访问来源</Button>}{field('tagText','标签')}{field('dep_note','依赖',true)}{field('user_note','备注',true)}<Button icon={FileDiff} onClick={onPreview}>预览原文</Button></div><footer><Button icon={Trash2} variant="danger" onClick={onDelete}>删除</Button><Button icon={Save} variant="primary" onClick={()=>onSave({title_zh:s.title_zh,summary_zh:s.summary_zh,source_id:s.source_id,source_label:s.source_label,source_url:s.source_url,tags:s.tagText.split(/[,，]/).map(t=>t.trim()).filter(Boolean),dep_note:s.dep_note,user_note:s.user_note})}>保存</Button></footer></section></div>
+function BatchModal({
+  sourceId,
+  label,
+  data,
+  busy,
+  onClose,
+  onApply,
+}: {
+  sourceId: string;
+  label: string;
+  data: Snapshot;
+  busy: boolean;
+  onClose: () => void;
+  onApply: (agentId: string, enabled: boolean) => void;
+}) {
+  const agents = data.agents.filter((a) => a.target_dir),
+    [agentId, setAgentId] = useState(agents[0]?.id ?? ""),
+    [enabled, setEnabled] = useState(true);
+  const skills = data.skills.filter((s) => s.source_id === sourceId);
+  const agent = agents.find((a) => a.id === agentId);
+  const count = skills.filter(
+    (s) =>
+      data.assignments.some(
+        (a) => a.skill_id === s.id && a.agent_id === agentId,
+      ) !== enabled,
+  ).length;
+  const protectedCount = agent
+    ? skills.filter(
+        (s) =>
+          tags(agent.protected_names_json).includes(s.id) &&
+          data.assignments.some(
+            (a) => a.skill_id === s.id && a.agent_id === agentId,
+          ) !== enabled,
+      ).length
+    : 0;
+  return (
+    <Modal title={"批量分配 · " + label} onClose={onClose}>
+      <div className="form">
+        <label className="field">
+          <span>Agent</span>
+          <select
+            aria-label="批量目标 Agent"
+            value={agentId}
+            onChange={(e) => setAgentId(e.target.value)}
+          >
+            {agents.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>操作</span>
+          <select
+            aria-label="批量操作"
+            value={String(enabled)}
+            onChange={(e) => setEnabled(e.target.value === "true")}
+          >
+            <option value="true">分配</option>
+            <option value="false">撤回</option>
+          </select>
+        </label>
+        <output className="impact-count">
+          影响 {count} 项 / 组内 {skills.length} 项
+        </output>
+        {protectedCount > 0 && (
+          <div role="alert" className="error">
+            包含 {protectedCount} 个受保护名称
+          </div>
+        )}
+      </div>
+      <footer>
+        <Button onClick={onClose}>取消</Button>
+        <Button
+          icon={Check}
+          variant="primary"
+          disabled={busy || !agent || !count || protectedCount > 0}
+          onClick={() => onApply(agentId, enabled)}
+        >
+          确认{enabled ? "分配" : "撤回"}
+        </Button>
+      </footer>
+    </Modal>
+  );
 }
-function AgentModal({agent,existing,onClose,onSave,pick}:{agent:Agent;existing:boolean;onClose:()=>void;onSave:(a:Agent)=>void;pick:()=>Promise<string|null>}){const [a,setA]=useState(agent),[dirs,setDirs]=useState(tags(agent.native_dirs_json)),[protectedNames,setProtected]=useState(tags(agent.protected_names_json).join(', '));return <Modal title={existing?'编辑平台':'添加平台'} onClose={onClose}><div className="form"><label className="field"><span>平台 ID</span><input value={a.id} disabled={existing} onChange={e=>setA({...a,id:e.target.value})}/></label><Field label="名称" value={a.name} onChange={v=>setA({...a,name:v})}/><label className="field"><span>分配目录</span><div className="input-row"><input value={a.target_dir} onChange={e=>setA({...a,target_dir:e.target.value})}/><Button icon={FolderOpen} onClick={()=>{void pick().then(p=>{if(p)setA({...a,target_dir:p})}).catch(()=>{})}}>选择目录</Button></div></label><div className="field"><span>原生目录</span>{dirs.map((dir,i)=><div className="input-row" key={i}><input aria-label={'原生目录 '+(i+1)} value={dir} onChange={e=>setDirs(dirs.map((d,j)=>j===i?e.target.value:d))}/><button className="icon-button" aria-label="选择目录" onClick={()=>{void pick().then(p=>{if(p)setDirs(dirs.map((d,j)=>j===i?p:d))}).catch(()=>{})}}><FolderOpen size={16}/></button><button className="icon-button" aria-label="移除目录" onClick={()=>setDirs(dirs.filter((_,j)=>i!==j))}><X size={16}/></button></div>)}<Button icon={Plus} onClick={()=>setDirs([...dirs,''])}>添加目录</Button></div><Field label="保护名称" value={protectedNames} onChange={setProtected}/></div><footer><Button icon={Save} variant="primary" onClick={()=>onSave({...a,native_dirs_json:JSON.stringify(dirs.filter(Boolean)),protected_names_json:JSON.stringify(protectedNames.split(/[,，]/).map(s=>s.trim()).filter(Boolean))})}>保存</Button></footer></Modal>}
-function NativeModal({item,onClose,onSave}:{item:NativeSkill;onClose:()=>void;onSave:(v:{title_zh:string;tags_json:string;note:string})=>void}){const [text,setText]=useState(tags(item.tags_json).join(', ')),[note,setNote]=useState(item.note);return <Modal title={item.skill_name} onClose={onClose}><div className="form"><Field label="标签" value={text} onChange={setText}/><Field label="备注" value={note} onChange={setNote} area/></div><footer><Button icon={Save} variant="primary" onClick={()=>onSave({title_zh:item.title_zh,tags_json:JSON.stringify(text.split(/[,，]/).map(s=>s.trim()).filter(Boolean)),note})}>保存</Button></footer></Modal>}
-createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);
+createRoot(document.getElementById("root")!).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>,
+);

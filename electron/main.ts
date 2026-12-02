@@ -29,6 +29,7 @@ app.whenReady().then(async()=>{
   snapshot:()=>manager.snapshot(),scan:()=>manager.scanSyncDiffs(),native:()=>manager.scanNativeSkills(),
   updateSkill:(id:string,input:SkillInput)=>manager.updateSkill(id,input),deleteSkill:(id:string)=>manager.deleteSkill(id),
   assign:(s:string,a:string,on:boolean)=>on?manager.assignSkill(s,a):manager.unassignSkill(s,a),assignGroup:(s:string,a:string,on:boolean)=>manager.assignSourceGroup(s,a,on),
+  assignMany:(ids:string[],a:string,on:boolean)=>manager.assignSkills(ids,a,on),
   adopt:(a:string,s:string)=>manager.adoptExternalSkill(a,s),pull:(s:string,a:string)=>manager.pullToMaster(s,a),restore:(s:string,a:string)=>manager.restoreFromMaster(s,a),
   adoptScatter:(s:string)=>manager.adoptScatter(s),cleanScatter:(s:string)=>manager.cleanScatter(s),
   saveAgent:(a:Agent)=>manager.saveAgent(a),deleteAgent:(id:string)=>manager.deleteAgent(id),

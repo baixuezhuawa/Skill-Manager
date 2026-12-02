@@ -3,6 +3,7 @@ export interface Commands {
  snapshot: {args:[];result:Snapshot}; scan:{args:[];result:SyncDiff[]}; native:{args:[];result:NativeSkill[]};
  updateSkill:{args:[string,SkillInput];result:unknown}; deleteSkill:{args:[string];result:unknown};
  assign:{args:[string,string,boolean];result:unknown}; assignGroup:{args:[string,string,boolean];result:unknown};
+ assignMany:{args:[string[],string,boolean];result:unknown};
  adopt:{args:[string,string];result:unknown}; pull:{args:[string,string];result:unknown}; restore:{args:[string,string];result:unknown};
  adoptScatter:{args:[string];result:unknown}; cleanScatter:{args:[string];result:unknown};
  saveAgent:{args:[Agent];result:unknown}; deleteAgent:{args:[string];result:unknown};

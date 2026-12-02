@@ -21,6 +21,7 @@ export interface Source {
 export interface Agent {
     id: string;
     name: string;
+    icon?: string;
     target_dir: string;
     native_dirs_json: string;
     protected_names_json: string;

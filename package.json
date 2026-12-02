@@ -3,11 +3,11 @@
   "main": "dist-electron/main.cjs",
   "scripts": {
     "dev": "node scripts/dev.mjs", "build": "vite build && node scripts/build.mjs",
-    "build:cli": "node scripts/build.mjs", "test": "pnpm build:cli && vitest run",
+    "build:cli": "node scripts/build.mjs", "test": "pnpm build:cli && vitest run tests", "test:desktop": "pnpm build && playwright test",
     "typecheck": "tsc --noEmit", "sync:cli": "node scripts/sync-cli.mjs", "dist:dir": "pnpm build && electron-builder --dir && pnpm sync:cli"
   },
   "dependencies": { "react": "^19", "react-dom": "^19", "lucide-react": "^0.577.0" },
-  "devDependencies": { "electron": "^45.5.0", "@types/react": "^19", "@types/react-dom": "^19", "@types/node": "^26", "typescript": "^6", "vite": "^8", "@vitejs/plugin-react": "^6", "tailwindcss": "^4", "@tailwindcss/vite": "^4", "esbuild": "^0.27", "electron-builder": "^26", "vitest": "^4" },
+  "devDependencies": { "@playwright/test": "^1.65.1", "electron": "^45.5.0", "@types/react": "^19", "@types/react-dom": "^19", "@types/node": "^26", "typescript": "^6", "vite": "^8", "@vitejs/plugin-react": "^6", "tailwindcss": "^4", "@tailwindcss/vite": "^4", "esbuild": "^0.27", "electron-builder": "^26", "vitest": "^4" },
   "build": {
     "appId": "com.gusil.skillmanager", "productName": "Skill-Manager",
     "win": { "target": ["dir"], "signAndEditExecutable": false }, "directories": { "output": "release" },

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SkillManagerCore, compareFiles } from '../src/core/sync-engine';
 import { computeSkillHash } from '../src/core/hash';
@@ -88,6 +89,31 @@ describe('content and metadata', () => {
 });
 
 describe('assignment and synchronization', () => {
+  it('preflights a multi-selection before writing copies or assignments', () => {
+    const a = agent('alpha', { protected_names_json: '["protected"]' });
+    core.upsertSkillFromDir(skill(path.join(temp, 'download'), 'first'));
+    core.upsertSkillFromDir(skill(path.join(temp, 'download'), 'protected'));
+    expect(() => core.assignSkills(['first', 'protected'], a.id, true)).toThrow('保护');
+    expect(core.assignments()).toEqual([]);
+    expect(fs.existsSync(path.join(a.target_dir, 'first'))).toBe(false);
+    core.upsertSkillFromDir(skill(path.join(temp, 'download'), 'second'));
+    core.assignSkills(['first', 'second', 'first'], a.id, true);
+    expect(core.assignments().map(row => row.skill_id)).toEqual(['first', 'second']);
+    expect(computeSkillHash(path.join(a.target_dir, 'second'))).toBe(core.skill('second').content_hash);
+    core.assignSkills(['first', 'second'], a.id, false);
+    expect(core.assignments()).toEqual([]);
+  });
+
+  it('only changes group assignments counted by the batch action', () => {
+    const a = agent();
+    core.upsertSkillFromDir(skill(path.join(temp, 'download'), 'first'), { source_id: 'repo', assignAgents: [a.id] });
+    core.upsertSkillFromDir(skill(path.join(temp, 'download'), 'second'), { source_id: 'repo' });
+    const file = path.join(a.target_dir, 'first', 'SKILL.md');
+    fs.appendFileSync(file, 'local edit');
+    core.assignSourceGroup('repo', a.id, true);
+    expect(fs.readFileSync(file, 'utf8')).toContain('local edit');
+    expect(core.assignments()).toHaveLength(2);
+  });
   it('assigns explicitly, unassigns, and toggles an entire source group', () => {
     const a = agent();
     const b = agent('beta');
@@ -178,6 +204,34 @@ describe('assignment and synchronization', () => {
       expect.objectContaining({ path: 'added.txt', kind: 'added' }),
       { path: 'binary', kind: 'added', text: undefined },
     ]));
+  });
+});
+
+describe('Agent icons and legacy databases', () => {
+  it('persists icon edits and preserves an icon when a legacy caller omits it', () => {
+    const a = agent('alpha', { icon: 'terminal' });
+    expect(core.agent(a.id).icon).toBe('terminal');
+    const { icon, ...legacy } = a;
+    core.saveAgent({ ...legacy, name: 'renamed' });
+    expect(core.agent(a.id)).toMatchObject({ name: 'renamed', icon: 'terminal' });
+    core.saveAgent({ ...legacy, icon: '' });
+    expect(core.agent(a.id).icon).toBe('');
+  });
+
+  it('adds the icon column to an existing database without losing Agent configuration', () => {
+    const root = path.join(temp, 'legacy');
+    fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+    const db = new DatabaseSync(path.join(root, 'data', 'all-skill.db'));
+    db.exec("CREATE TABLE agents (id TEXT PRIMARY KEY, name TEXT NOT NULL, target_dir TEXT DEFAULT '', native_dirs_json TEXT DEFAULT '[]', protected_names_json TEXT DEFAULT '[]', sort_order INTEGER DEFAULT 0); INSERT INTO agents VALUES ('old', 'Old Agent', '', '[]', '[]', 2)");
+    db.close();
+    const migrated = new SkillManagerCore(root, core.scatterDir);
+    try {
+      expect(migrated.agent('old')).toMatchObject({ name: 'Old Agent', icon: '', sort_order: 2 });
+      migrated.saveAgent({ ...migrated.agent('old'), icon: 'code' });
+    } finally { migrated.close(); }
+    const reopened = new SkillManagerCore(root, core.scatterDir);
+    try { expect(reopened.agent('old').icon).toBe('code'); }
+    finally { reopened.close(); }
   });
 });
 
